@@ -7,6 +7,7 @@ use alacritty_terminal::{
     vte::ansi::{CursorShape, NamedColor},
 };
 use cosmic::widget::menu::key_bind::KeyBind;
+use crate::key_bind::{CustomKeybind, CustomAction};
 use cosmic::{
     cosmic_theme::palette::{blend::Compose, WithAlpha},
     iced::{
@@ -65,6 +66,7 @@ pub struct TerminalBox<'a, Message> {
     on_window_focused: Option<Box<dyn Fn() -> Message + 'a>>,
     on_window_unfocused: Option<Box<dyn Fn() -> Message + 'a>>,
     key_binds: HashMap<KeyBind, Action>,
+    custom_keybinds: Vec<CustomKeybind>,
 }
 
 impl<'a, Message> TerminalBox<'a, Message>
@@ -86,6 +88,7 @@ where
             mouse_inside_boundary: None,
             on_middle_click: None,
             key_binds: key_binds(),
+            custom_keybinds: Vec::new(),
             on_open_hyperlink: None,
             on_window_focused: None,
             on_window_unfocused: None,
@@ -160,6 +163,11 @@ where
 
     pub fn on_window_unfocused(mut self, on_window_unfocused: impl Fn() -> Message + 'a) -> Self {
         self.on_window_unfocused = Some(Box::new(on_window_unfocused));
+        self
+    }
+
+    pub fn custom_keybinds(mut self, custom_keybinds: Vec<CustomKeybind>) -> Self {
+        self.custom_keybinds = custom_keybinds;
         self
     }
 }
@@ -754,10 +762,22 @@ where
                 modifiers,
                 text,
                 ..
-            }) if state.is_focused && named == modified_named => {
+            }) if state.is_focused && (named == modified_named || (named == Named::Enter && !modifiers.is_empty())) => {
                 for key_bind in self.key_binds.keys() {
                     if key_bind.matches(modifiers, &Key::Named(named)) {
                         return Status::Captured;
+                    }
+                }
+
+                // Check custom keybindings for Named keys
+                for custom_keybind in &self.custom_keybinds {
+                    if custom_keybind.keybind.matches(modifiers, &Key::Named(named)) {
+                        match &custom_keybind.action {
+                            CustomAction::Text(text) => {
+                                terminal.input_scroll(text.as_bytes().to_vec());
+                                return Status::Captured;
+                            }
+                        }
                     }
                 }
 
@@ -910,6 +930,19 @@ where
                         return Status::Captured;
                     }
                 }
+                
+                // Check custom keybindings
+                for custom_keybind in &self.custom_keybinds {
+                    if custom_keybind.keybind.matches(modifiers, &key) {
+                        match &custom_keybind.action {
+                            CustomAction::Text(text) => {
+                                terminal.input_scroll(text.as_bytes().to_vec());
+                                return Status::Captured;
+                            }
+                        }
+                    }
+                }
+                
                 let character = text.and_then(|c| c.chars().next()).unwrap_or_default();
                 match (
                     modifiers.logo(),

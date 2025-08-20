@@ -2,7 +2,83 @@ use cosmic::widget::menu::key_bind::{KeyBind, Modifier};
 use cosmic::{iced::keyboard::Key, iced_core::keyboard::key::Named};
 use std::collections::HashMap;
 
-use crate::Action;
+use crate::{Action, Config};
+
+#[derive(Clone, Debug)]
+pub enum CustomAction {
+    Text(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct CustomKeybind {
+    pub keybind: KeyBind,
+    pub action: CustomAction,
+}
+
+pub fn parse_custom_keybind(key_str: &str, action_str: &str) -> Option<CustomKeybind> {
+    // Parse keybind string like "shift+enter" or "ctrl+alt+c"
+    let parts: Vec<&str> = key_str.split('+').collect();
+    if parts.is_empty() {
+        return None;
+    }
+
+    let mut modifiers = Vec::new();
+    let key_name = parts.last()?;
+
+    // Parse modifiers
+    for part in &parts[..parts.len() - 1] {
+        match part.to_lowercase().as_str() {
+            "shift" => modifiers.push(Modifier::Shift),
+            "ctrl" | "control" => modifiers.push(Modifier::Ctrl),
+            "alt" => modifiers.push(Modifier::Alt),
+            "super" | "meta" | "cmd" => modifiers.push(Modifier::Super),
+            _ => {
+                return None; // Unknown modifier
+            }
+        }
+    }
+
+    // Parse key
+    let key = match key_name.to_lowercase().as_str() {
+        "enter" | "return" => Key::Named(Named::Enter),
+        "space" => Key::Named(Named::Space),
+        "tab" => Key::Named(Named::Tab),
+        "backspace" => Key::Named(Named::Backspace),
+        "escape" | "esc" => Key::Named(Named::Escape),
+        c if c.len() == 1 => Key::Character(c.to_uppercase().into()),
+        _ => {
+            return None; // Unknown key
+        }
+    };
+
+    // Parse action
+    let action = if action_str.starts_with("text:") {
+        let text = action_str.strip_prefix("text:")?.to_string();
+        // Handle escape sequences
+        let text = text.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r");
+        CustomAction::Text(text)
+    } else {
+        return None; // Unknown action type
+    };
+
+    let result = CustomKeybind {
+        keybind: KeyBind { modifiers: modifiers.clone(), key: key.clone() },
+        action,
+    };
+    Some(result)
+}
+
+pub fn load_custom_keybinds(config: &Config) -> Vec<CustomKeybind> {
+    let mut custom_keybinds = Vec::new();
+    
+    for (key_str, action_str) in &config.custom_keybinds {
+        if let Some(custom_keybind) = parse_custom_keybind(key_str, action_str) {
+            custom_keybinds.push(custom_keybind);
+        }
+    }
+    
+    custom_keybinds
+}
 
 //TODO: load from config
 pub fn key_binds() -> HashMap<KeyBind, Action> {
@@ -82,4 +158,71 @@ pub fn key_binds() -> HashMap<KeyBind, Action> {
     bind!([Ctrl, Alt], Key::Character("L".into()), ClearScrollback);
 
     key_binds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_shift_enter() {
+        let result = parse_custom_keybind("shift+enter", "text:\\\n");
+        println!("Parse result: {:?}", result);
+        assert!(result.is_some());
+        let keybind = result.unwrap();
+        assert_eq!(keybind.keybind.modifiers.len(), 1);
+        assert!(keybind.keybind.modifiers.contains(&Modifier::Shift));
+        assert_eq!(keybind.keybind.key, Key::Named(Named::Enter));
+        if let CustomAction::Text(text) = &keybind.action {
+            assert_eq!(text, "\\\n");
+        } else {
+            panic!("Wrong action type");
+        }
+    }
+
+    #[test]
+    fn test_load_from_config() {
+        let mut config = crate::Config::default();
+        config.custom_keybinds.insert("shift+enter".to_string(), "text:\\\n".to_string());
+        let keybinds = load_custom_keybinds(&config);
+        println!("Loaded {} keybinds: {:?}", keybinds.len(), keybinds);
+        assert_eq!(keybinds.len(), 1);
+        let shift_enter = &keybinds[0];
+        assert_eq!(shift_enter.keybind.modifiers, vec![Modifier::Shift]);
+        assert_eq!(shift_enter.keybind.key, Key::Named(Named::Enter));
+        if let CustomAction::Text(text) = &shift_enter.action {
+            assert_eq!(text, "\\\n");
+        } else {
+            panic!("Wrong action type");
+        }
+    }
+
+    #[test] 
+    fn test_keybind_matching() {
+        use cosmic::iced::keyboard::Modifiers;
+        
+        let mut config = crate::Config::default();
+        config.custom_keybinds.insert("shift+enter".to_string(), "text:\\\n".to_string());
+        let keybinds = load_custom_keybinds(&config);
+        let shift_enter_keybind = &keybinds[0];
+        
+        // Test with Shift+Enter (what should match)
+        let shift_modifiers = Modifiers::SHIFT;
+        let enter_key = Key::Named(Named::Enter);
+        
+        let matches = shift_enter_keybind.keybind.matches(shift_modifiers, &enter_key);
+        println!("Shift+Enter matches: {}", matches);
+        println!("Expected modifiers: {:?}", shift_enter_keybind.keybind.modifiers);
+        println!("Actual modifiers: shift={}, ctrl={}, alt={}, logo={}", 
+                 shift_modifiers.shift(), shift_modifiers.control(), shift_modifiers.alt(), shift_modifiers.logo());
+        
+        assert!(matches, "Shift+Enter should match the keybind");
+        
+        // Test with regular Enter (what should NOT match)
+        let no_modifiers = Modifiers::empty();
+        let no_match = shift_enter_keybind.keybind.matches(no_modifiers, &enter_key);
+        println!("Regular Enter matches: {}", no_match);
+        
+        assert!(!no_match, "Regular Enter should NOT match the keybind");
+    }
 }

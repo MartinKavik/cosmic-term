@@ -51,7 +51,7 @@ mod mouse_reporter;
 use icon_cache::IconCache;
 mod icon_cache;
 
-use key_bind::key_binds;
+use key_bind::{key_binds, load_custom_keybinds};
 mod key_bind;
 
 mod localize;
@@ -144,13 +144,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let (config_handler, config) = match cosmic_config::Config::new(App::APP_ID, CONFIG_VERSION) {
         Ok(config_handler) => {
-            let config = match Config::get_entry(&config_handler) {
+            let mut config = match Config::get_entry(&config_handler) {
                 Ok(ok) => ok,
                 Err((errs, config)) => {
                     log::info!("errors loading config: {:?}", errs);
                     config
                 }
             };
+            
             (Some(config_handler), config)
         }
         Err(err) => {
@@ -2750,8 +2751,10 @@ impl Application for App {
                 .cloned()
                 .unwrap_or_else(widget::Id::unique);
             if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
+                let custom_keybinds = load_custom_keybinds(&self.config);
                 let mut terminal_box = terminal_box(terminal)
                     .id(terminal_id)
+                    .custom_keybinds(custom_keybinds)
                     .on_context_menu(move |position_opt| {
                         Message::TabContextMenu(pane, position_opt)
                     })
